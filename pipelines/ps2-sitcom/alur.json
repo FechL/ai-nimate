@@ -1,0 +1,24 @@
+{
+  "nama": "ps2-sitcom",
+  "judul": "PS2 Sitcom",
+  "versi": 1,
+  "deskripsi": "Sitkom 3D ala cutscene PS2 dengan cast tetap. Gambar dan video (dengan suara) dibuat di Google AI Studio, finishing dengan ffmpeg.",
+  "adapter": "default",
+  "starter": {
+    "llm": "claude"
+  },
+  "proses": {
+    "suara": "tanpa",
+    "visual": "google_ai_studio",
+    "render_di": "lokal"
+  },
+  "pemeriksaan": {
+    "durasi_min": 15,
+    "durasi_max": 30,
+    "qa_gerak": false
+  },
+  "gerbang": [
+    "naskah",
+    "video"
+  ]
+}

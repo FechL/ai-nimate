@@ -1,0 +1,24 @@
+{
+  "nama": "fauna-flora",
+  "judul": "Fauna & Flora",
+  "versi": 1,
+  "deskripsi": "Penjelasan animasi tentang hewan dan tumbuhan. Remotion di PC ini, suara ElevenLabs.",
+  "adapter": "default",
+  "starter": {
+    "llm": "claude"
+  },
+  "proses": {
+    "suara": "elevenlabs",
+    "visual": "remotion",
+    "render_di": "lokal"
+  },
+  "pemeriksaan": {
+    "durasi_min": 30,
+    "durasi_max": 60,
+    "qa_gerak": false
+  },
+  "gerbang": [
+    "naskah",
+    "video"
+  ]
+}

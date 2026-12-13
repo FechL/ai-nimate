@@ -1,0 +1,13 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "animate-pipeline",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "/home/aliy/animate/dashboard/server.py"
+      ],
+      "port": 8360
+    }
+  ]
+}

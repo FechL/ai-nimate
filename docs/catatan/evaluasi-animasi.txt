@@ -1,0 +1,12 @@
+- style sudah bagus
+- tiap scene terlalu cepat dan perpindahan ke scene kurang smooth
+- lebih baik 1 latar belakang dijadikan bebearap shot scene
+- aku tidak suka dengan movement kameranya dimana terlalu sering bergerak dan bergeraknya terlalu template (miring dan zoom)
+- terlalu banyak benda partikel terbang pada latarbelakang
+
+- use baseline prompt and attach 2 references and 1 skill.md and additional prompt
+- start using short demo
+
+- check then write the mistakes and use critique agent so it can finds what's wrong and corrents it
+
+- jika sudah fix, catat style tersebut agar konsisten

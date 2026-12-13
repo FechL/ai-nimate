@@ -1,0 +1,25 @@
+{
+  "nama": "rickstyle",
+  "judul": "Rickstyle",
+  "versi": 1,
+  "deskripsi": "Kartu karakter 2D di dunia 3D Blender. Render berat dikirim sebagai paket ke laptop Windows.",
+  "adapter": "rickstyle",
+  "starter": {
+    "llm": "claude"
+  },
+  "proses": {
+    "suara": "elevenlabs",
+    "visual": "blender",
+    "render_di": "laptop"
+  },
+  "pemeriksaan": {
+    "durasi_min": 30,
+    "durasi_max": 60,
+    "qa_gerak": true
+  },
+  "gerbang": [
+    "naskah",
+    "preview",
+    "video"
+  ]
+}
