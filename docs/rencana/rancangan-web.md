@@ -22,7 +22,7 @@
 | Istilah | Arti |
 |---|---|
 | **Pipeline** | Template resep video: **alur** (`alur.json`, dibaca sistem) dan **gaya** (`pip-<nama>.md`, dibaca agen AI). |
-| **Channel** | Workspace untuk satu tema dan satu bahasa. Memakai **salinan** sebuah pipeline. |
+| **Workspace** | Disebut *channel* di data (`channels/<slug>/`). Satu tema dan satu bahasa, memakai **salinan** sebuah pipeline. |
 | **Gerbang** | Titik henti tempat manusia wajib memutuskan. Urutannya **Naskah → Video Preview → Akhir**; gerbang berikutnya terkunci sampai gerbang sebelumnya disetujui. Video Preview hanya ada di pipeline yang membutuhkannya (Rickstyle). |
 | **Proses** | Pekerjaan latar untuk satu video: naskah AI, agen Blender, QA gerak. Punya log sendiri dan bisa dibatalkan. |
 | **Adapter** | Kode di `server.py` yang tahu cara membaca folder video sebuah pipeline. `default` untuk pipeline umum, `rickstyle` untuk Rickstyle. Tidak bisa diubah dari web. |
@@ -55,7 +55,7 @@ Setiap persetujuan terikat sidik berkas yang disetujui. Kalau naskah, preview, a
 | Menu | Isi |
 |---|---|
 | **Dashboard** | Menunggu keputusan (semua channel), proses yang gagal, proses yang sedang berjalan, tabel channel |
-| **Channel** | Daftar channel, + Tambah channel (popup), workspace tiap channel |
+| **Workspace** | Daftar workspace, + Tambah workspace (popup), halaman tiap workspace |
 | **Pipeline** | Daftar template, + Tambah pipeline (popup), edit alur dan gaya |
 | **Konfigurasi** | GPU teman, kunci API, tampilan |
 
@@ -109,20 +109,19 @@ sequenceDiagram
     M->>C: Lihat perbedaan, pilih perbarui atau abaikan
 ```
 
-Workspace channel punya tiga tab:
+Halaman workspace punya tiga tab tetap, lalu satu tab per video yang dibuka (di kanan Pengaturan, tombol × untuk menutup; daftar tab disimpan di browser). Video tidak punya halaman sendiri: `#/video/<id>` dialihkan ke tab di workspace-nya. Tidak ada breadcrumbs.
 
 | Tab | Isi |
 |---|---|
-| **Ringkasan** | Kiri: Monitoring (proses gagal, QA gagal, periksa ulang), Menunggu keputusan, Video (5 baris per halaman). Kanan: Status (menunggu, draf naskah, berjalan, siap diunggah) dan Alur channel |
+| **Ringkasan** | Kiri: Video (5 baris per halaman). Kanan: Menunggu keputusan dan Alur workspace |
 | **Pipeline** | Salinan alur dan gaya milik channel, perbedaan dengan template, tombol perbarui dari template (salinan lama diarsipkan di `arsip-pipeline/`) |
-| **Pengaturan** | Nama, bahasa, tema, batas draf naskah, preview otomatis; **Arsip video** dengan tombol Pulihkan (kembali ke path asal, dicatat di `.arsip.json`) |
+| **Pengaturan** | Nama, bahasa, tema, batas draf naskah; **Arsip video** dengan tombol Pulihkan (kembali ke path asal, dicatat di `.arsip.json`) |
 
 `channel.json`:
 
 | Isian | Arti |
 |---|---|
 | `batas_draf` | + Naskah (AI) ditolak selama sebanyak ini naskah belum diputuskan |
-| `preview_otomatis` | Setelah Gerbang Naskah disetujui, agen Blender langsung jalan lalu render preview di GPU teman |
 | `folder_video` | Folder video lama di luar `channels/` (Rickstyle ID: `rickstyle`) |
 
 Tombol **+ Naskah** membuka popup: tulis manual, atau tulis dengan AI (judul + topik, pilih model).
@@ -151,7 +150,7 @@ Naskah AI yang gagal menampilkan tombol **Coba lagi** dengan judul dan topik yan
 | Proses | Dimulai dari | Berhenti bila |
 |---|---|---|
 | Naskah AI | + Naskah (AI) atau Coba lagi | Naskah tersimpan, model menolak, atau dibatalkan |
-| Agen Blender | Gerbang Naskah disetujui (preview otomatis) atau tombol di halaman video | `blender/scene.blend` jadi, lalu render preview di GPU teman; atau 3 jam |
+| Preview otomatis | Selalu, begitu Gerbang Naskah disetujui (pipeline Blender). **Ulangi** di Gerbang Video Preview bila gagal; melewati agen bila `scene.blend` sudah ada | Agen CLI (`proses.agen`: Claude CLI, Codex CLI, atau Gemini CLI) membuat `blender/scene.blend`, GPU teman merender animasi ke `gpu_renders/*_fA-B.mp4`; batas agen 3 jam |
 | QA gerak | Tombol Jalankan QA | Laporan PASS/FAIL tersimpan di `pipeline.json` |
 
 - Satu video hanya boleh punya satu proses berjalan.

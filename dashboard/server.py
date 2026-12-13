@@ -38,7 +38,9 @@ GATE_ORDER = ('1', '2', '3')
 GATE_KEYS = {'naskah': '1', 'preview': '2', 'video': '3'}
 GATE_NAMES = {'1': 'Naskah', '2': 'Video Preview', '3': 'Akhir'}
 OPTIONS = {
-    'llm': [['claude', 'Claude'], ['claude_cli', 'Claude CLI (langganan)'], ['gemini', 'Gemini']],
+    'llm': [['claude', 'Claude API'], ['claude_cli', 'Claude CLI (langganan)'], ['codex', 'Codex CLI (langganan ChatGPT)'],
+            ['gemini_cli', 'Gemini CLI'], ['gemini', 'Gemini API']],
+    'agen': [['claude_cli', 'Claude CLI'], ['codex', 'Codex CLI'], ['gemini_cli', 'Gemini CLI']],
     'suara': [['elevenlabs', 'ElevenLabs'], ['azure', 'Azure TTS'], ['tanpa', 'Tanpa suara']],
     'visual': [['remotion', 'Remotion'], ['gambar_per_frame', 'Gambar per frame'], ['higgsfield', 'Higgsfield'], ['google_ai_studio', 'Google AI Studio'], ['blender', 'Blender']],
     'render_di': [['lokal', 'PC ini'], ['laptop', 'Laptop teman'], ['vastai', 'Vast.ai']],
@@ -260,6 +262,14 @@ class Rickstyle(Style):
             total = self.frame_counts[key]
         previews = files_of(d, 'blender/preview*.mp4') + files_of(d, 'stills/*.mp4') + files_of(d, 'gpu_renders/*.mp4')
         full = next((x for x in previews if total and re.search(rf'preview_0-({total - 1})(_v\d+)?\.mp4$', x)), None)
+        anim = read_json(os.path.join(d, 'blender', 'animation.json')) or {}
+        if not full:                    # the automatic chain: a whole-animation render from the friend's GPU
+            full = next((x for x in files_of(d, 'gpu_renders/*.mp4') if re.search(r'_f\d+-\d+(_\d+)?\.mp4$', x)), None)
+        if not total and isinstance(anim, dict) and anim.get('end'):
+            try:
+                total = int(anim['end']) - int(anim.get('frame', 1)) + 1
+            except (TypeError, ValueError):
+                total = None
         return {
             'preview': full or (previews[0] if previews else None), 'full': full,
             'duration': total / 30 if total else None,
@@ -402,6 +412,9 @@ def clean_alur(body, base):
         return value
 
     adapter = ADAPTERS[base.get('adapter', 'default')]
+    agen = (body.get('proses') or {}).get('agen') or (base.get('proses') or {}).get('agen') or 'claude_cli'
+    if agen not in [o[0] for o in OPTIONS['agen']]:
+        raise ApiError('Pilihan proses.agen tidak dikenal')
     gerbang = [g for g in ('naskah', 'preview', 'video') if g in (body.get('gerbang') or [])
                or GATE_KEYS[g] in adapter.required_gates]
     durasi_min, durasi_max = number('pemeriksaan', 'durasi_min', 5, 180), number('pemeriksaan', 'durasi_max', 5, 180)
@@ -415,7 +428,7 @@ def clean_alur(body, base):
         'adapter': base.get('adapter', 'default'),
         'starter': {'llm': pick('starter', 'llm', 'llm')},
         'proses': {'suara': pick('proses', 'suara', 'suara'), 'visual': pick('proses', 'visual', 'visual'),
-                   'render_di': pick('proses', 'render_di', 'render_di')},
+                   'render_di': pick('proses', 'render_di', 'render_di'), 'agen': agen},
         'pemeriksaan': {'durasi_min': durasi_min, 'durasi_max': durasi_max,
                         'qa_gerak': bool((body.get('pemeriksaan') or {}).get('qa_gerak')) and adapter.can_qa},
         'gerbang': gerbang,
@@ -571,7 +584,6 @@ def clean_settings(body, base):
     out.update({
         'nama': nama, 'tema': str(body.get('tema', base.get('tema', '')) or '').strip()[:200], 'bahasa': bahasa,
         'batas_draf': number('batas_draf', 1, 50, 10),
-        'preview_otomatis': str(body.get('preview_otomatis', base.get('preview_otomatis', True))).lower() in ('true', '1', 'on'),
     })
     return out
 
@@ -959,7 +971,7 @@ def start_job(vid, kind, work):
     threading.Thread(target=runner, daemon=True).start()
 
 
-JOB_NAMES = {'qa': 'QA gerak', 'naskah': 'Naskah AI', 'blend': 'Agen Blender'}
+JOB_NAMES = {'qa': 'QA gerak', 'naskah': 'Naskah AI', 'blend': 'Preview otomatis'}
 LOG_DIR = 'logs'              # inside the video folder: one file per run, never overwritten
 
 
@@ -1079,7 +1091,7 @@ def decide_gate(vid, ch, d, body):
     state.setdefault('gates', {})[gate] = record
     state.setdefault('history', []).append(dict(record, gate=gate))
     save_state(d, state)
-    if gate == '1' and decision == 'approved' and ch.cfg.get('preview_otomatis', True) and ch.adapter.can()['agent']:
+    if gate == '1' and decision == 'approved' and ch.adapter.can()['agent']:
         try:                                     # the approval stands even if the chain cannot start
             start_blend_agent(vid, ch, d, render=True)
         except (ApiError, RuntimeError) as e:
@@ -1420,33 +1432,63 @@ def ask_gemini(system, ask):
     return ''.join(p.get('text', '') for p in (cand.get('content') or {}).get('parts', []) if not p.get('thought')).strip()
 
 
-def claude_bin():
-    path = shutil.which('claude') or next((p for p in (os.path.expanduser('~/.local/bin/claude'),) if os.access(p, os.X_OK)), None)
+# Agent CLIs that run on this computer with the owner's own login (subscription), for scripts and for the Blender agent.
+# Antigravity is not here: it is a desktop app with no headless mode the dashboard could drive.
+AGENT_CLIS = {
+    'claude_cli': ('Claude CLI', 'claude', 'jalankan claude di terminal untuk login'),
+    'codex': ('Codex CLI', 'codex', 'jalankan codex login di terminal'),
+    'gemini_cli': ('Gemini CLI', 'gemini', 'pasang dengan npm i -g @google/gemini-cli lalu jalankan gemini untuk login'),
+}
+
+
+def cli_bin(kind):
+    label, name, hint = AGENT_CLIS[kind]
+    path = shutil.which(name) or next((p for p in (os.path.expanduser(f'~/.local/bin/{name}'),) if os.access(p, os.X_OK)), None)
     if not path:
-        raise RuntimeError('Claude CLI tidak ditemukan. Pasang dan login dulu (jalankan claude di terminal), lalu restart dashboard.')
+        raise RuntimeError(f'{label} tidak ditemukan. Pasang dan login dulu ({hint}), lalu restart dashboard.')
     return path
 
 
-def ask_claude_cli(system, ask):
-    """The installed Claude Code CLI in print mode, with no tools: plain text in, text out, billed to the subscription."""
-    cmd = [claude_bin(), '-p', '--tools', '', '--system-prompt', system, '--no-session-persistence',
-           '--disable-slash-commands', '--strict-mcp-config', '--output-format', 'text']
-    if os.environ.get('CLAUDE_CLI_MODEL'):
-        cmd += ['--model', os.environ['CLAUDE_CLI_MODEL']]
+def claude_bin():
+    return cli_bin('claude_cli')
+
+
+def ask_cli(kind, system, ask):
+    """One agent CLI in non-interactive mode with no tools: plain text in, text out, billed to the owner's subscription."""
+    label, _, hint = AGENT_CLIS[kind]
+    out_file = None
+    if kind == 'claude_cli':
+        cmd, stdin = [claude_bin(), '-p', '--tools', '', '--system-prompt', system, '--no-session-persistence',
+                      '--disable-slash-commands', '--strict-mcp-config', '--output-format', 'text'], ask
+        if os.environ.get('CLAUDE_CLI_MODEL'):
+            cmd += ['--model', os.environ['CLAUDE_CLI_MODEL']]
+    elif kind == 'codex':
+        fd, out_file = tempfile.mkstemp(prefix='ainimate-', suffix='.txt')
+        os.close(fd)
+        cmd, stdin = [cli_bin('codex'), 'exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only', '--color', 'never',
+                      '-C', tempfile.gettempdir(), '-o', out_file, '-'], f'{system}\n\n---\n\n{ask}'
+    else:
+        cmd, stdin = [cli_bin('gemini_cli'), '-p', f'{system}\n\n---\n\n{ask}'], ''
     proc = track(subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                   cwd=tempfile.gettempdir(), start_new_session=True))
     try:
-        out, err = proc.communicate(ask, timeout=600)
+        out, err = proc.communicate(stdin, timeout=600)
+        if proc.returncode != 0:
+            raise RuntimeError(f'{label} gagal ({proc.returncode}): {(err or out).strip()[-400:] or "tanpa pesan"}. '
+                               f'Cek apakah sudah login ({hint}).')
+        if out_file:
+            out = read(out_file)
+        return out.strip()
     except subprocess.TimeoutExpired:
         stop(proc)
-        raise RuntimeError('Claude CLI terlalu lama menjawab (10 menit). Coba lagi.')
-    if proc.returncode != 0:
-        raise RuntimeError(f'Claude CLI gagal ({proc.returncode}): {(err or out).strip()[-400:] or "tanpa pesan"}. '
-                           'Cek apakah sudah login: jalankan claude di terminal.')
-    return out.strip()
+        raise RuntimeError(f'{label} terlalu lama menjawab (10 menit). Coba lagi.')
+    finally:
+        if out_file and os.path.exists(out_file):
+            os.remove(out_file)
 
 
-LLMS = {'claude': ask_claude, 'claude_cli': ask_claude_cli, 'gemini': ask_gemini}
+LLMS = {'claude': ask_claude, 'gemini': ask_gemini,
+        **{k: (lambda system, ask, k=k: ask_cli(k, system, ask)) for k in AGENT_CLIS}}
 
 
 BLEND_PROMPT = """Kamu menyiapkan satu video Rickstyle sampai file .blend, di folder repo ini (rickstyle/).
@@ -1477,71 +1519,117 @@ Aturan keras:
 """
 
 
+def agent_command(kind, root, prompt):
+    """The command line for one agent CLI working with tools inside root, plus a parser turning each output line into
+    (log lines, final summary or None, error or None). Every CLI gets the same prompt and the same hard rules."""
+    if kind == 'claude_cli':
+        cmd = [claude_bin(), '-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
+               '--tools', 'Read,Write,Edit,Bash,Glob,Grep', '--permission-mode', 'acceptEdits',
+               '--allowedTools', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash',
+               '--disallowedTools', 'Bash(sudo *)', 'Bash(rm -rf *)', 'Bash(curl *)', 'Bash(wget *)', 'Bash(git push*)', 'Bash(ssh *)']
+        if os.environ.get('CLAUDE_CLI_MODEL'):
+            cmd += ['--model', os.environ['CLAUDE_CLI_MODEL']]
+
+        def parse(ev):
+            lines = []
+            if ev.get('type') == 'assistant':
+                for blk in ev.get('message', {}).get('content', []):
+                    if blk.get('type') == 'text' and blk.get('text', '').strip():
+                        lines.append(blk['text'].strip()[:400])
+                    elif blk.get('type') == 'tool_use':
+                        arg = blk.get('input', {})
+                        lines.append(f'→ {blk.get("name")}: {str(arg.get("command") or arg.get("file_path") or arg.get("pattern") or "")[:160]}')
+            elif ev.get('type') == 'result':
+                final = str(ev.get('result') or '')
+                return lines, final, final[:400] if ev.get('is_error') else None
+            return lines, None, None
+        return cmd, prompt, parse
+    if kind == 'codex':
+        # workspace-write: Codex may write inside the Rickstyle folder and /tmp only. CODEX_SANDBOX=danger-full-access lifts
+        # that when Blender or a browser cannot run inside the sandbox.
+        cmd = [cli_bin('codex'), 'exec', '--json', '--skip-git-repo-check', '--color', 'never', '-C', root,
+               '--sandbox', os.environ.get('CODEX_SANDBOX', 'workspace-write'), '--add-dir', tempfile.gettempdir(), '-']
+        if os.environ.get('CODEX_MODEL'):
+            cmd += ['-m', os.environ['CODEX_MODEL']]
+
+        def parse(ev):
+            t, item = ev.get('type', ''), ev.get('item') or {}
+            if t == 'item.completed' and item.get('type') == 'agent_message':
+                return [str(item.get('text', '')).strip()[:400]], str(item.get('text', '')), None
+            if t == 'item.started' and item.get('type') == 'command_execution':
+                return [f'→ Bash: {str(item.get("command", ""))[:160]}'], None, None
+            if t == 'item.completed' and item.get('type') == 'file_change':
+                return [f'→ Edit: {", ".join(c.get("path", "") for c in item.get("changes", []))[:160]}'], None, None
+            if t in ('turn.failed', 'error'):
+                msg = (ev.get('error') or {}).get('message') if t == 'turn.failed' else ev.get('message')
+                return [], None, str(msg or t)[:400]
+            return [], None, None
+        return cmd, prompt, parse
+    cmd = [cli_bin('gemini_cli'), '--yolo', '-p', prompt]
+    return cmd, '', None                    # plain text output: every line goes to the log
+
+
 def run_blend_agent(vid, ch, d, job):
-    """Runs Claude Code headless in the Rickstyle repo to build the scene and save scene.blend. Live progress goes to job['log']."""
+    """Runs the pipeline's agent CLI headless in the Rickstyle repo to build the scene and save scene.blend."""
     root = ch.adapter.root
     rel = os.path.relpath(d, root)
-    prompt = BLEND_PROMPT.format(name=os.path.basename(d), rel=rel)
-    cmd = [claude_bin(), '-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
-           '--tools', 'Read,Write,Edit,Bash,Glob,Grep', '--permission-mode', 'acceptEdits',
-           '--allowedTools', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash',
-           '--disallowedTools', 'Bash(sudo *)', 'Bash(rm -rf *)', 'Bash(curl *)', 'Bash(wget *)', 'Bash(git push*)', 'Bash(ssh *)']
-    if os.environ.get('CLAUDE_CLI_MODEL'):
-        cmd += ['--model', os.environ['CLAUDE_CLI_MODEL']]
+    kind = ch.alur.get('proses', {}).get('agen') or 'claude_cli'
+    label = AGENT_CLIS[kind][0]
+    cmd, stdin, parse = agent_command(kind, root, BLEND_PROMPT.format(name=os.path.basename(d), rel=rel))
     proc = track(subprocess.Popen(cmd, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                   start_new_session=True))
-    proc.stdin.write(prompt)
+    proc.stdin.write(stdin)
     proc.stdin.close()
-    deadline, final = time.time() + 3 * 3600, ''
+    deadline, final, error = time.time() + 3 * 3600, '', None
 
     def push(text):
         job_log(job, text)
-    push(f'Claude CLI bekerja di folder {rel}')
+    push(f'{label} bekerja di folder {rel}')
 
     killer = threading.Timer(3 * 3600, stop, [proc])
     killer.start()
     try:
         for raw in proc.stdout:
+            if not raw.strip():
+                continue
             try:
-                ev = json.loads(raw)
+                ev = json.loads(raw) if parse else None
             except ValueError:
+                ev = None
+            if not isinstance(ev, dict):
                 push(raw.strip()[:300])
                 continue
-            if ev.get('type') == 'assistant':
-                for b in ev.get('message', {}).get('content', []):
-                    if b.get('type') == 'text' and b.get('text', '').strip():
-                        push(b['text'].strip()[:400])
-                    elif b.get('type') == 'tool_use':
-                        arg = b.get('input', {})
-                        push(f'→ {b.get("name")}: {str(arg.get("command") or arg.get("file_path") or arg.get("pattern") or "")[:160]}')
-            elif ev.get('type') == 'result':
-                final = str(ev.get('result') or '')
-                if ev.get('is_error'):
-                    raise RuntimeError(f'Claude CLI berhenti dengan galat: {final[:400]}')
+            lines, last, err = parse(ev)
+            for line in lines:
+                if line:
+                    push(line)
+            final = last if last is not None else final
+            error = err or error
         proc.wait()
     finally:
         killer.cancel()
         stop(proc)
     if time.time() > deadline:
-        raise RuntimeError('Dibatalkan: lebih dari 3 jam.')
+        raise RuntimeError('Melebihi batas waktu 3 jam.')
+    if error:
+        raise RuntimeError(f'{label} berhenti dengan galat: {error}')
     if proc.returncode not in (0, None):
-        raise RuntimeError(f'Claude CLI gagal ({proc.returncode}). Cek apakah sudah login: jalankan claude di terminal.')
+        raise RuntimeError(f'{label} gagal ({proc.returncode}). Cek apakah sudah login ({AGENT_CLIS[kind][2]}).')
     blend = os.path.join(d, 'blender', 'scene.blend')
     ok = os.path.isfile(blend)
     push(f'{"File .blend siap: " + rel + "/blender/scene.blend" if ok else "Selesai, tetapi scene.blend belum ada. Baca ringkasan agen di atas."}')
     if final:
         push(final[:1500])
     if not ok:
-        raise RuntimeError('Agen selesai tanpa membuat blender/scene.blend. Lihat ringkasan di log.')
+        raise RuntimeError('Agen selesai tanpa membuat blender/scene.blend. Lihat ringkasan di log, lalu tekan Ulangi.')
 
 
 def gpu_render_preview(vid, d, job):
     """After the agent: send scene.blend to the friend's GPU, wait for the host's approval and the render, download the PNG."""
     def push(text):
         job_log(job, text)
-    if not getkey(GPU_KEY):
-        push('Render GPU dilewati: kunci GPU teman belum diisi di Konfigurasi.')
-        return
+    if not GPU['url'] or not getkey(GPU_KEY):
+        raise RuntimeError('Alamat atau kunci GPU teman belum diisi di Konfigurasi. Isi dulu, lalu tekan Ulangi.')
     try:
         with open(os.path.join(d, 'blender', 'animation.json'), encoding='utf-8') as fh:
             anim = json.load(fh)
@@ -1575,16 +1663,23 @@ def gpu_render_preview(vid, d, job):
     raise RuntimeError('Menunggu render GPU lebih dari 2 jam. Cek manual di panel Render GPU teman.')
 
 
-def start_blend_agent(vid, ch, d, render=False):
+def start_blend_agent(vid, ch, d, render=True):
+    """The automatic preview chain: agent builds scene.blend, the friend's GPU renders it, the preview lands in gpu_renders/.
+    Started when the script gate is approved; Ulangi starts it again and skips the agent when scene.blend already exists."""
     info = inspect(vid, ch, d)
     if not ch.adapter.can()['agent']:
-        raise ApiError('Pipeline channel ini tidak punya tahap Blender', 409)
+        raise ApiError('Pipeline workspace ini tidak punya tahap Blender', 409)
     if info['gates']['1'] != 'approved':
         raise ApiError('Setujui Gerbang Naskah dulu: agen bekerja dari naskah yang sudah disetujui', 409)
-    claude_bin()
+    ready = os.path.isfile(os.path.join(d, 'blender', 'scene.blend')) and os.path.isfile(os.path.join(d, 'blender', 'animation.json'))
+    if not ready:
+        cli_bin(ch.alur.get('proses', {}).get('agen') or 'claude_cli')
 
     def work(job):
-        run_blend_agent(vid, ch, d, job)
+        if ready:
+            job_log(job, 'blender/scene.blend sudah ada: agen dilewati, langsung dikirim ke GPU teman.')
+        else:
+            run_blend_agent(vid, ch, d, job)
         if render:
             gpu_render_preview(vid, d, job)
     start_job(vid, 'blend', work)
@@ -1704,11 +1799,13 @@ def health():
     free = shutil.disk_usage(REPO).free / 1e9
     add('Sistem', 'Ruang disk', True if free >= 20 else None if free >= 5 else False, f'{free:.0f} GB kosong')
     add('Sistem', 'Proses berjalan', True, f"{sum(1 for j in JOBS.values() if j.get('status') == 'running')} proses")
-    try:
-        cli = claude_bin()
-    except RuntimeError:
-        cli = None
-    add('Alat', 'Claude CLI', bool(cli) or None, cli or 'tidak ditemukan; dipakai naskah (langganan) dan agen Blender')
+    for kind, (label, _, hint) in AGENT_CLIS.items():
+        try:
+            path = cli_bin(kind)
+        except RuntimeError:
+            path = None
+        add('Agen', label, bool(path) or None, path or f'tidak ditemukan; {hint}')
+    add('Agen', 'Antigravity', None, 'aplikasi desktop tanpa mode baris perintah, jadi tidak bisa dijalankan dashboard')
     for tool, why in (('ffmpeg', 'dipakai QA gerak, paket render, dan finishing PS2'), ('blender', 'dipakai agen Blender')):
         path = shutil.which(tool)
         add('Alat', tool, bool(path) or None, path or f'tidak ada di PATH; {why}')

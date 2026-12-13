@@ -11,7 +11,8 @@ let redraw = null;          // re-renders the current page from memory (used by 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const enc = encodeURIComponent;
 const fileUrl = (id, file, download) => `/files/${enc(id)}/${file.split('/').map(enc).join('/')}${download ? '?download' : ''}`;
-const videoHref = (v) => `#/video/${enc(v.id)}`;
+const idChannel = (id) => id.split('--')[0];
+const videoHref = (v) => `#/channel/${enc(v.channel || idChannel(v.id))}/v/${enc(v.id)}`;
 const channelHref = (slug, tab) => `#/channel/${enc(slug)}${tab && tab !== 'ringkasan' ? `/${tab}` : ''}`;
 const pipelineHref = (nama) => `#/pipeline/${enc(nama)}`;
 const when = (t) => new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(t * 1000));
@@ -22,8 +23,10 @@ const empty = (text) => `<p class="empty">${esc(text)}</p>`;
 const note = (label, html, cls = 'note') => `<div class="${cls}"><span class="note-label">${esc(label)}</span>${html}</div>`;
 const panel = (title, body, { action = '', cls = '', flush = false } = {}) =>
   `<section class="panel ${cls}"><div class="panel-head"><h2>${esc(title)}</h2>${action}</div><div class="panel-body${flush ? ' flush' : ''}">${body}</div></section>`;
-const pageHead = (title, text, { crumbs = '', side = '' } = {}) =>
-  `<header class="page-head"><div>${crumbs ? `<div class="crumbs">${crumbs}</div>` : ''}<h1>${esc(title)}</h1>${text ? `<p>${text}</p>` : ''}</div>${side}</header>`;
+const videoHead = (title, text, { side = '' } = {}) =>
+  `<header class="page-head video-head"><div><h2>${esc(title)}</h2>${text ? `<p>${text}</p>` : ''}</div>${side}</header>`;
+const pageHead = (title, text, { side = '' } = {}) =>
+  `<header class="page-head"><div><h1>${esc(title)}</h1>${text ? `<p>${text}</p>` : ''}</div>${side}</header>`;
 const td = (label, html, cls = '') => `<td data-label="${esc(label)}"${cls ? ` class="${cls}"` : ''}><div>${html}</div></td>`;
 const table = (heads, rows) => `<div class="table-wrap"><table class="cards"><thead><tr>${heads.map((h) => `<th${h.startsWith('>') ? ' class="right"' : ''}>${esc(h.replace(/^>/, ''))}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 const stat = (label, value, tone = '') => `<div><span class="stat-label">${esc(label)}</span><span class="stat-number ${tone}">${value}</span></div>`;
@@ -61,7 +64,7 @@ const act = async (fn, done) => {
 };
 
 // ---------- sidebar ----------
-const MENU = [['#/', 'Dashboard'], ['#/channel', 'Channel'], ['#/pipeline', 'Pipeline'], ['#/konfigurasi', 'Konfigurasi']];
+const MENU = [['#/', 'Dashboard'], ['#/channel', 'Workspace'], ['#/pipeline', 'Pipeline'], ['#/konfigurasi', 'Konfigurasi']];
 const tab = (href, label, current, extra = '') =>
   `<a class="side-tab" href="${href}"${current ? ' aria-current="page"' : ''} title="${esc(label)}"><span class="tab-label">${esc(label)}</span>${extra}</a>`;
 const waiting = (list = state.videos) => list.filter((v) => v.awaiting);
@@ -76,7 +79,7 @@ function renderNav() {
   const channels = state.channels.map((c) => tab(channelHref(c.slug), c.nama, hash.startsWith(channelHref(c.slug)) || hash.startsWith(`#/video/${enc(c.slug)}--`),
     `<span class="tab-state${c.awaiting ? ' wait' : ''}">${c.awaiting ? `${c.awaiting} ●` : c.videos}</span>`)).join('');
   $('#side-nav').innerHTML = `<div class="side-group"><div class="side-group-title">Menu</div>${menu}</div>`
-    + `<div class="side-group"><div class="side-group-title">Channel</div>${channels || '<p class="side-empty">Belum ada channel.</p>'}</div>`;
+    + `<div class="side-group"><div class="side-group-title">Workspace</div>${channels || '<p class="side-empty">Belum ada workspace.</p>'}</div>`;
   const label = MENU.find(([href]) => section(href));
   $('#mobile-current').textContent = label ? label[1] : '';
 }
@@ -100,12 +103,12 @@ function gateState(v) {
   return badge(`${v.gateList.find((x) => x.id === g).name}: ${text}`, tone);
 }
 
-function queueTable(list, emptyText, { channel = true } = {}) {
+function queueTable(list, emptyText, { workspace = true } = {}) {
   if (!list.length) return empty(emptyText);
-  return table(['Video', ...(channel ? ['Channel'] : []), 'Gerbang', 'Status', '>Aksi'], list.map((v) => {
+  return table(['Video', ...(workspace ? ['Workspace'] : []), 'Gerbang', 'Status', '>Aksi'], list.map((v) => {
     const n = waitingGate(v);
     return `<tr data-href="${videoHref(v)}">${td('Video', `<a class="row-title" href="${videoHref(v)}">${esc(v.name)}</a><small>${esc(series(v))}</small>`)}
-      ${channel ? td('Channel', esc(v.channelName)) : ''}${td('Gerbang', esc(gateTitle(v, n)))}${td('Status', badge(...GATE_BADGE[v.gates[n]]))}
+      ${workspace ? td('Workspace', esc(v.channelName)) : ''}${td('Gerbang', esc(gateTitle(v, n)))}${td('Status', badge(...GATE_BADGE[v.gates[n]]))}
       ${td('Aksi', `<div class="actions"><a class="btn" data-size="small" href="${videoHref(v)}">Periksa</a>${deleteButton(v)}</div>`, 'right')}</tr>`;
   }).join(''));
 }
@@ -139,13 +142,13 @@ function pageDashboard() {
       { flush: true, action: '<button type="button" class="btn" data-size="small" id="reload">Muat ulang</button>' })}
     ${failed.length ? panel(`Gagal · ${failed.length}`, jobList(failed, 'error'), { flush: true }) : ''}
     ${running.length ? panel(`Sedang berjalan · ${running.length}`, jobList(running, 'info'), { flush: true }) : ''}
-    ${panel('Channel', state.channels.length ? table(['Channel', 'Pipeline', 'Menunggu', 'Draf naskah', 'Siap diunggah', 'Video'], state.channels.map((c) => `<tr data-href="${channelHref(c.slug)}">
-      ${td('Channel', `<a class="row-title" href="${channelHref(c.slug)}">${esc(c.nama)}</a><small>${esc(c.tema || '—')}</small>`)}
+    ${panel('Workspace', state.channels.length ? table(['Workspace', 'Pipeline', 'Menunggu', 'Draf naskah', 'Siap diunggah', 'Video'], state.channels.map((c) => `<tr data-href="${channelHref(c.slug)}">
+      ${td('Workspace', `<a class="row-title" href="${channelHref(c.slug)}">${esc(c.nama)}</a><small>${esc(c.tema || '—')}</small>`)}
       ${td('Pipeline', `${esc(c.pipeline)}${c.template.baru ? ` ${badge('Versi baru', 'warn')}` : ''}`)}
       ${td('Menunggu', c.awaiting ? badge(c.awaiting, 'warn') : '<span class="muted">0</span>')}
       ${td('Draf naskah', `<span class="num">${c.drafts}/${c.draftLimit}</span>${c.drafts >= c.draftLimit ? ` ${badge('Penuh', 'warn')}` : ''}`)}
       ${td('Siap diunggah', `<span class="num">${c.readyToPublish}</span>`)}${td('Video', `<span class="num">${c.videos}</span>`)}</tr>`).join(''))
-      : empty('Belum ada channel.'), { flush: true, action: '<a class="btn" data-size="small" href="#/channel">Kelola channel</a>' })}
+      : empty('Belum ada workspace.'), { flush: true, action: '<a class="btn" data-size="small" href="#/channel">Kelola workspace</a>' })}
   </div>`;
   $('#reload').onclick = () => route();
   bindRows();
@@ -189,7 +192,7 @@ function pagePipelines() {
       ${td('Proses', `${esc(optionLabel('suara', p.proses.suara))} · ${esc(optionLabel('visual', p.proses.visual))} · ${esc(optionLabel('render_di', p.proses.render_di))}${p.paid.length ? `<small>Berbayar: ${p.paid.map((x) => esc(optionLabel(x === 'vastai' ? 'render_di' : ['higgsfield', 'google_ai_studio'].includes(x) ? 'visual' : 'suara', x))).join(', ')}</small>` : ''}`)}
       ${td('Gerbang', p.gerbang.map((g) => badge(g)).join(''))}
       ${td('Versi', `<span class="num">v${p.versi}</span>`)}
-      ${td('Dipakai', p.channels.length ? `${p.channels.length} channel` : '<span class="muted">—</span>')}</tr>`).join('')) : empty('Belum ada pipeline.'), { flush: true })}
+      ${td('Dipakai', p.channels.length ? `${p.channels.length} workspace` : '<span class="muted">—</span>')}</tr>`).join('')) : empty('Belum ada pipeline.'), { flush: true })}
     ${modal('new-pipeline-dialog', 'Tambah pipeline', `<form class="form-grid" id="new-pipeline">
       <div><label class="field-label" for="np-judul">Judul</label><input id="np-judul" name="judul" required maxlength="60" placeholder="Fauna & Flora versi Inggris"></div>
       <div><label class="field-label" for="np-nama">Nama folder</label><input id="np-nama" name="nama" required pattern="[a-z0-9][a-z0-9\\-]{1,39}" placeholder="fauna-flora-en"><small class="hint">Huruf kecil, angka, tanda minus. Tidak bisa diganti.</small></div>
@@ -210,7 +213,7 @@ function slugFrom(source, target) {
   };
 }
 
-// The same form edits a template and a channel's own copy.
+// The same form edits a template and a workspace's own copy.
 function alurForm(d, { id, submit }) {
   const a = d.alur;
   const sel = (name, kind, value) => `<select id="${id}-${name.replace('.', '-')}" name="${name}">${state.options[kind].map(([k, label]) => `<option value="${k}"${k === value ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select>`;
@@ -228,7 +231,9 @@ function alurForm(d, { id, submit }) {
     <fieldset class="block"><legend>2 · Produksi</legend><p class="block-help">Alat yang dipakai pipeline ini, sebagai catatan untuk agen dan untuk Anda.</p><div class="form-grid three">
       ${field('Suara', 'proses.suara', sel('proses.suara', 'suara', a.proses.suara))}
       ${field('Visual', 'proses.visual', sel('proses.visual', 'visual', a.proses.visual))}
-      ${field('Tempat render', 'proses.render_di', sel('proses.render_di', 'render_di', a.proses.render_di))}</div>
+      ${field('Tempat render', 'proses.render_di', sel('proses.render_di', 'render_di', a.proses.render_di))}
+      ${field('Agen Blender', 'proses.agen', sel('proses.agen', 'agen', a.proses.agen || 'claude_cli'))}</div>
+      <small class="hint">Agen Blender jalan otomatis setelah Gerbang Naskah disetujui (pipeline Blender), memakai login CLI di komputer ini.</small>
       <div class="paid-note"></div></fieldset>
     <fieldset class="block"><legend>3 · Pemeriksaan</legend><p class="block-help">Durasi di luar batas ditandai di halaman video.</p><div class="form-grid three">
       ${field('Durasi minimum (dtk)', 'pemeriksaan.durasi_min', num('pemeriksaan.durasi_min', a.pemeriksaan.durasi_min, 5, 180))}
@@ -248,7 +253,7 @@ function readAlurForm(form) {
     alur: {
       judul: get('judul'), deskripsi: get('deskripsi'),
       starter: { llm: get('starter.llm') },
-      proses: { suara: get('proses.suara'), visual: get('proses.visual'), render_di: get('proses.render_di') },
+      proses: { suara: get('proses.suara'), visual: get('proses.visual'), render_di: get('proses.render_di'), agen: get('proses.agen') },
       pemeriksaan: { durasi_min: get('pemeriksaan.durasi_min'), durasi_max: get('pemeriksaan.durasi_max'), qa_gerak: on('pemeriksaan.qa_gerak') },
       gerbang: ['naskah', 'preview', 'video'].filter((g) => on(`gerbang.${g}`)),
     },
@@ -277,29 +282,29 @@ async function pagePipeline(nama, token) {
     <div class="detail-layout">
       <div class="detail-main">${panel('Alur dan gaya', alurForm(d, { id: 'tpl', submit: 'Simpan sebagai versi baru' }))}</div>
       <aside class="detail-side">
-        ${note('Template', 'Menyimpan membuat versi baru. Channel yang memakai template ini tidak berubah; mereka hanya mendapat tanda "versi baru".', 'info')}
-        ${panel('Dipakai channel', d.channels.length ? `<ul class="line-list">${d.channels.map((c) => `<li><div><a href="${channelHref(c.slug, 'pipeline')}">${esc(c.nama)}</a><small>salinan v${c.versi}${c.dikustom ? ' · dikustom' : ''}</small></div>${c.versi < d.alur.versi ? badge('Tertinggal', 'warn') : badge('Terbaru', 'success')}</li>`).join('')}</ul>` : empty('Belum dipakai.'), { flush: true })}
+        ${note('Template', 'Menyimpan membuat versi baru. Workspace yang memakai template ini tidak berubah; mereka hanya mendapat tanda "versi baru".', 'info')}
+        ${panel('Dipakai workspace', d.channels.length ? `<ul class="line-list">${d.channels.map((c) => `<li><div><a href="${channelHref(c.slug, 'pipeline')}">${esc(c.nama)}</a><small>salinan v${c.versi}${c.dikustom ? ' · dikustom' : ''}</small></div>${c.versi < d.alur.versi ? badge('Tertinggal', 'warn') : badge('Terbaru', 'success')}</li>`).join('')}</ul>` : empty('Belum dipakai.'), { flush: true })}
         ${panel('Riwayat versi', `<ul class="line-list"><li><div><strong>v${d.alur.versi}</strong><small>sekarang</small></div></li>${d.versions.map((v) => `<li><div><strong>v${v.versi}</strong><small>${when(v.time)}</small></div></li>`).join('')}</ul>`, { flush: true })}
       </aside>
     </div></div>`;
   bindAlurForm($('#tpl'), `/api/pipelines/${enc(nama)}`, 'Template disimpan.');
 }
 
-// ---------- channel ----------
+// ---------- workspace ----------
 function pageChannels() {
-  content.innerHTML = `<div class="content">${pageHead('Channel', '', { side: '<button type="button" class="btn" data-variant="primary" id="add-channel">+ Tambah channel</button>' })}
-    ${panel('Daftar channel', state.channels.length ? table(['Channel', 'Pipeline', 'Bahasa', 'Video'], state.channels.map((c) => `<tr data-href="${channelHref(c.slug)}">
-      ${td('Channel', `<a class="row-title" href="${channelHref(c.slug)}">${esc(c.nama)}</a><small>${esc(c.tema || '—')}</small>`)}
+  content.innerHTML = `<div class="content">${pageHead('Workspace', '', { side: '<button type="button" class="btn" data-variant="primary" id="add-channel">+ Tambah workspace</button>' })}
+    ${panel('Daftar workspace', state.channels.length ? table(['Workspace', 'Pipeline', 'Bahasa', 'Video'], state.channels.map((c) => `<tr data-href="${channelHref(c.slug)}">
+      ${td('Workspace', `<a class="row-title" href="${channelHref(c.slug)}">${esc(c.nama)}</a><small>${esc(c.tema || '—')}</small>`)}
       ${td('Pipeline', `${esc(c.pipeline)}${c.dikustom ? `<small>dikustom</small>` : ''}`)}
       ${td('Bahasa', esc(c.bahasa))}
-      ${td('Video', `<span class="num">${c.videos}</span>`)}</tr>`).join('')) : empty('Belum ada channel.'), { flush: true })}
-    ${modal('new-channel-dialog', 'Tambah channel', state.pipelines.length ? `<form class="form-grid" id="new-channel">
+      ${td('Video', `<span class="num">${c.videos}</span>`)}</tr>`).join('')) : empty('Belum ada workspace.'), { flush: true })}
+    ${modal('new-channel-dialog', 'Tambah workspace', state.pipelines.length ? `<form class="form-grid" id="new-channel">
       <div><label class="field-label" for="nc-nama">Nama</label><input id="nc-nama" name="nama" required maxlength="60" placeholder="Fauna & Flora"></div>
       <div><label class="field-label" for="nc-slug">Slug</label><input id="nc-slug" name="slug" required pattern="[a-z0-9][a-z0-9\\-]{1,39}" placeholder="fauna-flora"><small class="hint">Nama folder di channels/. Tidak bisa diganti.</small></div>
       <div><label class="field-label" for="nc-pipeline">Pipeline</label><select id="nc-pipeline" name="pipeline">${state.pipelines.map((p) => `<option value="${esc(p.nama)}">${esc(p.judul)} (v${p.versi})</option>`).join('')}</select></div>
       <div><label class="field-label" for="nc-bahasa">Bahasa</label><input id="nc-bahasa" name="bahasa" value="id" required pattern="[a-z]{2,3}(-[a-z]{2})?"></div>
       <div class="span-2"><label class="field-label" for="nc-tema">Tema</label><input id="nc-tema" name="tema" maxlength="200" placeholder="Penjelasan animasi tentang hewan dan tumbuhan"></div>
-      <div class="span-2 actions"><button class="btn" data-variant="primary" type="submit">Buat channel</button><button class="btn" type="button" data-close>Batal</button></div></form>`
+      <div class="span-2 actions"><button class="btn" data-variant="primary" type="submit">Buat workspace</button><button class="btn" type="button" data-close>Batal</button></div></form>`
       : `<form>${empty('Buat pipeline dulu.')}<div class="actions"><button class="btn" type="button" data-close>Tutup</button></div></form>`)}
   </div>`;
   bindRows();
@@ -308,34 +313,110 @@ function pageChannels() {
   bindCreate('new-channel-dialog', 'add-channel', '/api/channels', (r) => { toast('Channel dibuat.'); location.hash = channelHref(r.slug); });
 }
 
-const CH_TABS = [['ringkasan', 'Ringkasan'], ['pipeline', 'Pipeline'], ['pengaturan', 'Pengaturan']];
+// Remembers the last drawn workspace tab bar, so the underline can slide from the old tab and new tabs can slide in.
+let tabMemo = {};
+const motionOk = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-async function pageChannel(slug, tabId, token) {
+function settleTabs(memo, open, key) {
+  const nav = $('.ws-tabs', content);
+  const ink = $('.ws-ink', nav);
+  const cur = $('[aria-current="page"]', nav);
+  const target = cur && (cur.closest('.video-tabname') || cur);
+  nav.scrollLeft = memo.scroll || 0;
+  nav.querySelectorAll('.video-tabname').forEach((t) => {
+    const id = $('[data-close-tab]', t).dataset.closeTab;
+    if (memo.ids && !memo.ids.includes(id) && motionOk()) t.classList.add('tab-enter');
+  });
+  if (target) {
+    if (memo.ink && memo.key !== key) {                          // start where the previous tab was, then slide
+      ink.style.transition = 'none';
+      ink.style.width = `${memo.ink.w}px`;
+      ink.style.transform = `translateX(${memo.ink.x}px)`;
+      void ink.offsetWidth;
+      ink.style.transition = '';
+    }
+    const place = () => {
+      ink.style.width = `${target.offsetWidth}px`;
+      ink.style.transform = `translateX(${target.offsetLeft}px)`;
+      tabMemo = { slug: memo.slug, ids: open, key, ink: { x: target.offsetLeft, w: target.offsetWidth }, scroll: nav.scrollLeft };
+    };
+    place();                       // the forced reflow above makes this a transition, no animation frame needed
+    const left = target.offsetLeft, right = left + target.offsetWidth;   // keep the current tab visible without moving the page
+    if (left < nav.scrollLeft) nav.scrollLeft = left - 8;
+    else if (right > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = right - nav.clientWidth + 8;
+  }
+  nav.onscroll = () => { tabMemo.scroll = nav.scrollLeft; };
+}
+
+// Plays the closing animation of a tab before the page changes.
+const leave = (el) => new Promise((resolve) => {
+  if (!el || !motionOk()) { resolve(); return; }
+  el.style.maxWidth = `${el.offsetWidth}px`;
+  el.classList.add('tab-leave');
+  el.addEventListener('animationend', resolve, { once: true });
+  setTimeout(resolve, 250);
+});
+
+const CH_TABS = [['ringkasan', 'Ringkasan'], ['pipeline', 'Pipeline'], ['pengaturan', 'Pengaturan']];
+// Videos opened in a workspace stay as tabs right of Pengaturan until closed (×); kept per workspace in this browser.
+const openTabs = {
+  key: (slug) => `ai.nimate.tabs.${slug}`,
+  get(slug) { try { return JSON.parse(localStorage.getItem(this.key(slug))) || []; } catch { return []; } },
+  set(slug, ids) { localStorage.setItem(this.key(slug), JSON.stringify(ids)); },
+  add(slug, id) { const ids = this.get(slug); if (!ids.includes(id)) this.set(slug, [...ids, id]); },
+  remove(slug, id) { this.set(slug, this.get(slug).filter((x) => x !== id)); },
+};
+
+async function pageChannel(slug, tabId, token, vid) {
   const c = channelOf(slug);
-  if (!c) throw new Error(`Channel "${slug}" tidak ditemukan.`);
-  if (!CH_TABS.some(([k]) => k === tabId)) tabId = 'ringkasan';
-  const d = await api(`/api/channels/${enc(slug)}`);
-  if (token !== renderToken) return;
+  if (!c) throw new Error(`Workspace "${slug}" tidak ditemukan.`);
   const vids = state.videos.filter((v) => v.channel === slug);
-  const tabs = `<nav class="ws-tabs" aria-label="Bagian channel">${CH_TABS.map(([k, label]) =>
-    `<a href="${channelHref(slug, k)}"${k === tabId ? ' aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>`;
+  if (tabId === 'v' && vid && vids.some((v) => v.id === vid)) openTabs.add(slug, vid);
+  else if (!CH_TABS.some(([k]) => k === tabId)) tabId = 'ringkasan';
+  const open = openTabs.get(slug).filter((id) => vids.some((v) => v.id === id));
+  openTabs.set(slug, open);
+  const [d, v] = await Promise.all([api(`/api/channels/${enc(slug)}`), tabId === 'v' ? api(`/api/videos/${enc(vid)}`) : null]);
+  if (token !== renderToken) return;
+  const tabs = `<nav class="ws-tabs" aria-label="Bagian workspace">${CH_TABS.map(([k, label]) =>
+    `<a href="${channelHref(slug, k)}"${k === tabId ? ' aria-current="page"' : ''}>${esc(label)}</a>`).join('')}
+    ${open.map((id) => { const x = vids.find((y) => y.id === id); const cur = tabId === 'v' && id === vid;
+      return `<span class="video-tabname"${cur ? ' data-current' : ''}><a href="${videoHref(x)}"${cur ? ' aria-current="page"' : ''}>${x.awaiting ? '<i class="dot" aria-label="menunggu keputusan"></i>' : ''}${esc(x.name)}</a>
+        <button type="button" class="tab-close" data-close-tab="${esc(id)}" aria-label="Tutup ${esc(x.name)}" title="Tutup">×</button></span>`; }).join('')}<span class="ws-ink" aria-hidden="true"></span></nav>`;
   const head = pageHead(c.nama, `${esc(c.tema || 'Tanpa tema')} · bahasa <b>${esc(c.bahasa)}</b> · pipeline <b>${esc(c.pipeline)}</b>`, {
-    crumbs: '<a href="#/channel">Channel</a> / workspace', side: '<button type="button" class="btn" data-variant="primary" id="add-script">+ Naskah</button>' });
+    side: '<button type="button" class="btn" data-variant="primary" id="add-script">+ Naskah</button>' });
   const body = {
     ringkasan: () => channelSummary(c, d, vids),
     pipeline: () => channelPipeline(c, d),
     pengaturan: () => channelSettings(d),
+    v: () => videoBody(v),
   }[tabId]();
-  content.innerHTML = `<div class="content">${head}${tabs}${body}${scriptDialog(c)}</div>`;
+  const tabKey = tabId === 'v' ? vid : tabId;
+  const memo = tabMemo.slug === slug ? tabMemo : { slug, ids: open, key: tabKey };
+  content.innerHTML = `<div class="content">${head}${tabs}<div class="ws-body${memo.key !== tabKey ? ' ws-body-enter' : ''}">${body}</div>${scriptDialog(c)}</div>`;
+  settleTabs(memo, open, tabKey);
   bindRows();
   bindScriptDialog(slug);
-  redraw = () => pageChannel(slug, tabId, renderToken);
+  content.querySelectorAll('[data-close-tab]').forEach((b) => {
+    b.onclick = async () => {
+      const id = b.dataset.closeTab;
+      await leave(b.closest('.video-tabname'));
+      const rest = open.filter((x) => x !== id);
+      openTabs.remove(slug, id);
+      if (tabId === 'v' && id === vid) {
+        const i = open.indexOf(id);
+        const next = rest[Math.min(i, rest.length - 1)];
+        location.hash = next ? videoHref({ id: next, channel: slug }) : channelHref(slug, 'ringkasan');
+      } else route();
+    };
+  });
+  redraw = () => pageChannel(slug, tabId, renderToken, vid);
+  if (tabId === 'v') { bindVideo(v); pollVideo(v, token); return; }
   if (tabId === 'ringkasan') bindSummary(c, vids, token);
   if (tabId === 'pipeline') {
-    bindAlurForm($('#ch-alur'), `/api/channels/${enc(slug)}/pipeline`, 'Pipeline channel disimpan.');
+    bindAlurForm($('#ch-alur'), `/api/channels/${enc(slug)}/pipeline`, 'Pipeline workspace disimpan.');
     const sync = $('#sync');
     if (sync) sync.onclick = () => {
-      if (confirm('Ganti salinan pipeline channel ini dengan template terbaru? Salinan sekarang diarsipkan di folder channel.')) {
+      if (confirm('Ganti salinan pipeline workspace ini dengan template terbaru? Salinan sekarang diarsipkan di folder workspace.')) {
         act(async () => { const r = await post(`/api/channels/${enc(slug)}/sync`); toast(`Salinan lama diarsipkan: ${r.arsip}`); });
       }
     };
@@ -345,7 +426,6 @@ async function pageChannel(slug, tabId, token) {
     form.onsubmit = (event) => {
       event.preventDefault();
       const data = Object.fromEntries(new FormData(form));
-      data.preview_otomatis = form.elements.preview_otomatis ? form.elements.preview_otomatis.checked : false;
       act(() => post(`/api/channels/${enc(slug)}/settings`, data), 'Pengaturan disimpan.');
     };
     content.querySelectorAll('[data-restore]').forEach((b) => {
@@ -365,7 +445,7 @@ function scriptDialog(c) {
     <div ${ai('manual')}><label class="field-label" for="ns-naskah">Naskah</label><textarea id="ns-naskah" name="naskah" rows="10" maxlength="20000" placeholder="Teks yang akan dibacakan…"></textarea></div>
     <div ${ai('ai')} hidden><label class="field-label" for="ns-llm">Model AI</label><select id="ns-llm" name="llm">${(state.options.llm || []).map(([k, n]) => `<option value="${esc(k)}"${k === c.llm ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>
       <div style="margin-top:12px"><label class="field-label" for="ns-topik">Topik dan catatan (opsional)</label><textarea id="ns-topik" name="topik" rows="4" maxlength="1000" placeholder="Apa yang harus dibahas, sudut pandang, fakta yang wajib masuk…"></textarea>
-      <p class="small-muted">Naskah ditulis mengikuti gaya pipeline channel ini. Claude API dan Gemini dibayar per pemakaian (kunci di Konfigurasi); Claude CLI memakai kuota langganan. Draf: ${c.drafts}/${c.draftLimit}.</p></div></div>
+      <p class="small-muted">Naskah ditulis mengikuti gaya pipeline workspace ini. Claude API dan Gemini API dibayar per pemakaian (kunci di Konfigurasi); Claude CLI, Codex CLI, dan Gemini CLI memakai login di komputer ini. Draf: ${c.drafts}/${c.draftLimit}.</p></div></div>
     <div class="actions"><button class="btn" data-variant="primary" type="submit">Buat naskah</button><button class="btn" type="button" data-close>Batal</button></div></form>`);
 }
 
@@ -382,7 +462,7 @@ function bindScriptDialog(slug) {
   pick('manual');
   bindCreate('new-script-dialog', 'add-script', `/api/channels/${enc(slug)}/videos`, (r) => {
     toast(form.elements.mode.value === 'ai' ? 'Claude sedang menulis naskah…' : 'Naskah disimpan.');
-    location.hash = `#/video/${enc(r.id)}`;
+    location.hash = videoHref({ id: r.id, channel: slug });
   });
   dialog.addEventListener('close', () => { form.reset(); pick('manual'); });
 }
@@ -392,40 +472,21 @@ function channelSummary(c, d, vids) {
   return `<div class="detail-layout">
     <div class="detail-main">
       ${c.template.baru ? note('Template', `${esc(c.template.judul)} punya versi baru (v${c.template.versi}). <a href="${channelHref(c.slug, 'pipeline')}">Lihat perbedaannya</a>.`) : ''}
-      ${channelMonitoring(vids)}
       ${full ? note('Batas draf', `${c.drafts} naskah belum diputuskan (batas ${c.draftLimit}). Naskah AI baru ditolak sampai sebagian diputuskan.`) : ''}
-      <div id="queue"></div>
       <div id="videos"></div>
     </div>
     <aside class="detail-side">
-      <section class="panel"><div class="panel-head"><h2>Status</h2><span class="small-muted">${vids.length} VIDEO</span></div>
-        <div class="stat-grid">${stat('Menunggu Anda', c.awaiting, c.awaiting ? 'warn' : '')}
-          ${stat('Draf naskah', `${c.drafts}<small>/${c.draftLimit}</small>`, full ? 'warn' : '')}
-          ${stat('Sedang berjalan', c.running)}${stat('Siap diunggah', c.readyToPublish, 'good')}</div></section>
-      ${panel('Alur channel', `<ol class="flow">
+      <div id="queue"></div>
+      ${panel('Alur workspace', `<ol class="flow">
         <li><b>Naskah</b><span>${esc(optionLabel('llm', d.alur.starter.llm))}</span></li>
-        <li><b>Produksi</b><span>${esc(optionLabel('suara', d.alur.proses.suara))} · ${esc(optionLabel('visual', d.alur.proses.visual))} · ${esc(optionLabel('render_di', d.alur.proses.render_di))}</span></li>
+        <li><b>Produksi</b><span>${esc(optionLabel('suara', d.alur.proses.suara))} · ${esc(optionLabel('visual', d.alur.proses.visual))} · ${esc(optionLabel('render_di', d.alur.proses.render_di))}${d.alur.proses.visual === 'blender' ? ` · agen ${esc(optionLabel('agen', d.alur.proses.agen || 'claude_cli'))}` : ''}</span></li>
         <li><b>Pemeriksaan</b><span>${d.alur.pemeriksaan.durasi_min}–${d.alur.pemeriksaan.durasi_max} dtk${d.alur.pemeriksaan.qa_gerak ? ' + QA gerak' : ''}</span></li>
         <li><b>Gerbang</b><span>${vids[0] ? vids[0].gateList.map((g) => esc(g.name)).join(' → ') : esc(d.alur.gerbang.join(', '))}</span></li></ol>`,
         { action: `<a class="btn" data-size="small" href="${channelHref(c.slug, 'pipeline')}">Edit</a>` })}
     </aside></div>`;
 }
 
-function channelMonitoring(vids) {
-  const failed = vids.filter((v) => v.job && v.job.status === 'failed');
-  const qaFail = vids.filter((v) => v.qa && v.qa.current && !v.qa.passed);
-  const stale = vids.filter((v) => Object.values(v.gates).includes('stale'));
-  const items = [
-    ...failed.map((v) => [v, 'error', 'Proses gagal', `${esc(jobName(v.job))} gagal ${when(v.job.started)}`]),
-    ...qaFail.map((v) => [v, 'error', 'QA gagal', `Diperiksa ${when(v.qa.time)}`]),
-    ...stale.map((v) => [v, 'warn', 'Periksa ulang', 'Berkas berubah setelah disetujui']),
-  ];
-  return panel('Monitoring', `<div class="stat-grid">${stat('Proses gagal', failed.length, failed.length ? 'bad' : '')}
-      ${stat('QA gagal', qaFail.length, qaFail.length ? 'bad' : '')}${stat('Periksa ulang', stale.length, stale.length ? 'warn' : '')}</div>
-    ${items.length ? `<ul class="line-list">${items.map(([v, tone, label, why]) => `<li><div><a href="${videoHref(v)}">${esc(v.name)}</a><small>${esc(why)}</small></div>${badge(label, tone)}</li>`).join('')}</ul>` : ''}`, { flush: true });
-}
-
-// ---------- paged lists on the channel summary ----------
+// ---------- paged lists on the workspace summary ----------
 const PER_PAGE = 5;
 const pages = {};            // "<channel>:<list>" -> current page, kept while the app is open
 
@@ -483,17 +544,18 @@ const compactVideos = (list) => table(['Video', 'Progres', 'Gerbang', 'Berikutny
 function bindSummary(c, vids, token) {
   const none = 'Tidak ada yang cocok dengan pencarian.';
   pagedPanel($('#queue'), `${c.slug}:queue`, 'Menunggu keputusan', waiting(vids).filter(matches),
-    (part) => queueTable(part, '', { channel: false }), query ? none : 'Tidak ada yang menunggu keputusan.', { fixed: true });
+    (part) => `<ul class="line-list">${part.map((v) => { const n = waitingGate(v); return `<li data-href="${videoHref(v)}"><div><a href="${videoHref(v)}">${esc(v.name)}</a>
+      <small>${esc(gateTitle(v, n))}</small></div>${badge(...GATE_BADGE[v.gates[n]])}</li>`; }).join('')}</ul>`, query ? none : 'Tidak ada yang menunggu keputusan.');
   pagedPanel($('#videos'), `${c.slug}:videos`, 'Video', vids.filter(matches), compactVideos, query ? none : `Belum ada video di ${c.folder}/.`, { fixed: true });
 }
 
 function channelPipeline(c, d) {
   const t = d.template;
-  const diffTable = d.diff.length ? table(['Bagian', 'Channel', 'Template'], d.diff.map((x) => `<tr>${td('Bagian', `<code>${esc(x.key)}</code>`)}${td('Channel', esc(JSON.stringify(x.old)))}${td('Template', esc(JSON.stringify(x.new)))}</tr>`).join('')) : empty('Sama dengan template.');
+  const diffTable = d.diff.length ? table(['Bagian', 'Workspace', 'Template'], d.diff.map((x) => `<tr>${td('Bagian', `<code>${esc(x.key)}</code>`)}${td('Workspace', esc(JSON.stringify(x.old)))}${td('Template', esc(JSON.stringify(x.new)))}</tr>`).join('')) : empty('Sama dengan template.');
   return `<div class="detail-layout">
-    <div class="detail-main">${panel('Alur dan gaya channel', alurForm(d, { id: 'ch-alur', submit: 'Simpan untuk channel ini' }))}</div>
+    <div class="detail-main">${panel('Alur dan gaya workspace', alurForm(d, { id: 'ch-alur', submit: 'Simpan untuk workspace ini' }))}</div>
     <aside class="detail-side">
-      ${note('Salinan', `Perubahan di sini hanya untuk channel ini. Template <a href="${pipelineHref(t.nama || '')}">${esc(t.judul || '—')}</a> tidak ikut berubah.`, 'info')}
+      ${note('Salinan', `Perubahan di sini hanya untuk workspace ini. Template <a href="${pipelineHref(t.nama || '')}">${esc(t.judul || '—')}</a> tidak ikut berubah.`, 'info')}
       ${panel('Asal', `<ul class="kv"><li><span>Template</span><b>${esc(t.judul || 'hilang')}</b></li><li><span>Salinan dari</span><b>v${d.asal.versi}</b></li>
         <li><span>Template sekarang</span><b>${t.ada ? `v${t.versi}` : '—'}</b></li><li><span>Dikustom</span><b>${d.asal.dikustom ? 'ya' : 'tidak'}</b></li></ul>
         ${t.baru ? `<div style="margin-top:12px">${note('Versi baru', 'Template sudah berubah sejak disalin.')}</div>` : ''}`,
@@ -506,11 +568,10 @@ function channelSettings(d) {
   const c = d.cfg;
   const field = (label, name, html, cls = '') => `<div class="${cls}"><label class="field-label" for="cs-${name}">${label}</label>${html}</div>`;
   const num = (name, min, max) => `<input type="number" id="cs-${name}" name="${name}" value="${esc(c[name])}" min="${min}" max="${max}" required>`;
-  return panel('Pengaturan channel', `<form class="stack" id="ch-settings"><div class="form-grid">
+  return panel('Pengaturan workspace', `<form class="stack" id="ch-settings"><div class="form-grid">
     ${field('Nama', 'nama', `<input id="cs-nama" name="nama" value="${esc(c.nama)}" maxlength="60" required>`)}
     ${field('Bahasa', 'bahasa', `<input id="cs-bahasa" name="bahasa" value="${esc(c.bahasa)}" required pattern="[a-z]{2,3}(-[a-z]{2})?">`)}
     ${field('Tema', 'tema', `<input id="cs-tema" name="tema" value="${esc(c.tema)}" maxlength="200">`, 'span-2')}
-    ${field('Preview otomatis', 'preview_otomatis', `<label class="check"><input type="checkbox" id="cs-preview_otomatis" name="preview_otomatis"${c.preview_otomatis !== false ? ' checked' : ''}>Setelah Gerbang Naskah disetujui, Claude CLI membuat .blend lalu dirender di GPU teman</label><small class="hint">Memakai kuota langganan Claude dan bisa berjam-jam. Matikan kalau mau memulai agen sendiri dari halaman video.</small>`, 'span-2')}
     ${field('Batas draf naskah', 'batas_draf', `${num('batas_draf', 1, 50)}<small class="hint">+ Naskah (AI) ditolak selama sebanyak ini naskah belum diputuskan.</small>`)}
     ${field('Folder video', 'folder', `<input id="cs-folder" value="${esc(c.folder_video || `channels/${c.slug}/videos`)}" disabled>`)}
     </div><div class="actions"><button class="btn" data-variant="primary" type="submit">Simpan</button></div></form>`)
@@ -609,6 +670,17 @@ async function pageConfig(token) {
 }
 
 // ---------- video detail ----------
+// Gerbang Video Preview of a Blender pipeline: what the automatic chain (agent → .blend → GPU teman → preview) is doing.
+function previewChain(v) {
+  const job = v.job && v.job.kind === 'blend' ? v.job : null;
+  const retry = (label) => `<div class="actions"><button type="button" class="btn" data-size="small" data-variant="primary" data-blend-retry>${label}</button></div>`;
+  if (job && job.status === 'running') return '<p class="gate-meta">Preview otomatis berjalan: agen membuat .blend, lalu GPU teman merender. Progres di Log proses.</p>';
+  if (v.job && v.job.status === 'running') return '<p class="gate-meta">Menunggu proses lain selesai.</p>';
+  if (job && job.status === 'failed') return `<p class="gate-meta">Gagal: ${esc(job.log.trim().split('\n').pop())}</p>${retry('Ulangi')}`;
+  const scene = (v.blends || []).some((b) => b.file === 'blender/scene.blend');
+  return `<p class="gate-meta">${scene ? '.blend sudah ada, preview belum dirender.' : 'Preview otomatis belum berjalan.'}</p>${retry(scene ? 'Kirim ke GPU teman' : 'Mulai')}`;
+}
+
 function gateBlock(v, n, i) {
   const g = v.gateDetail[n];
   const [text, tone] = GATE_BADGE[g.status];
@@ -624,6 +696,10 @@ function gateBlock(v, n, i) {
     return `<div class="gate locked"><div class="gate-title">${esc(gateTitle(v, n))} ${badge('Terkunci')}</div>
       <p class="gate-meta">Terbuka setelah ${esc(gateTitle(v, missing.id))} disetujui.</p></div>`;
   }
+  if (!g.ready && g.status !== 'approved') {
+    return `<div class="gate locked"><div class="gate-title">${esc(gateTitle(v, n))} ${badge('Terkunci')}</div>
+      <p class="gate-meta">${n === '2' ? 'Terbuka setelah video preview ada.' : needs[n]}</p>${n === '2' && v.can.agent ? previewChain(v) : ''}</div>`;
+  }
   const open = g.ready && g.status !== 'approved';
   const blockers = g.blockers;
   const [lo, hi] = v.limits;
@@ -631,8 +707,8 @@ function gateBlock(v, n, i) {
   const sim = v.similar;
   const checks = n !== '1' || !g.ready ? '' : `${outside ? note('Panjang', `Perkiraan ${v.readSeconds} dtk dibaca (${v.words} kata), di luar batas pipeline ${lo}–${hi} dtk.`)
       : v.readSeconds ? `<p class="gate-meta">Perkiraan ${v.readSeconds} dtk dibaca${hi ? ` · batas ${lo}–${hi} dtk` : ''}.</p>` : ''}
-    ${!sim ? '' : sim.warn ? note('Mirip video lain', `<a href="#/video/${enc(sim.id)}">${esc(sim.name)}</a>: ${Math.round(sim.score * 100)}% frasa sama${sim.hook >= 0.8 ? ', kalimat pembuka hampir sama' : ''}. Pastikan ini bukan pengulangan.`)
-      : `<p class="gate-meta">Naskah paling mirip: <a href="#/video/${enc(sim.id)}">${esc(sim.name)}</a> · ${Math.round(sim.score * 100)}% frasa sama.</p>`}`;
+    ${!sim ? '' : sim.warn ? note('Mirip video lain', `<a href="${videoHref(sim)}">${esc(sim.name)}</a>: ${Math.round(sim.score * 100)}% frasa sama${sim.hook >= 0.8 ? ', kalimat pembuka hampir sama' : ''}. Pastikan ini bukan pengulangan.`)
+      : `<p class="gate-meta">Naskah paling mirip: <a href="${videoHref(sim)}">${esc(sim.name)}</a> · ${Math.round(sim.score * 100)}% frasa sama.</p>`}`;
   const body = !g.ready ? `<p class="gate-meta">${needs[n]}</p>` : `${checks}<form class="stack" data-gate="${n}">
       <fieldset class="checklist">${v.checklists[n].map((c, j) => `<label><input type="checkbox" value="${j}" ${g.status === 'approved' ? 'checked disabled' : ''}>${esc(c)}</label>`).join('')}</fieldset>
       ${blockers.length ? note('Belum bisa disetujui', `${esc(blockers.join(', '))}.`) : ''}
@@ -694,7 +770,8 @@ function jobNote(v) {
   const name = jobName(v.job);
   if (v.job.status === 'running') return `<div class="info" role="status"><span class="note-label">Berjalan</span>${name} sedang berjalan · log di bawah Gerbang.
     <div class="actions" style="margin-top:10px"><button type="button" class="btn" data-size="small" data-variant="danger" id="cancel-job"${v.job.cancel ? ' disabled' : ''}>${v.job.cancel ? 'Membatalkan…' : 'Batalkan'}</button></div></div>`;
-  if (v.job.status === 'failed') return `<div class="alert" role="alert"><span class="note-label">${name} gagal</span>${esc(v.job.log.trim().split('\n').pop())} Rincian di Log proses.</div>`;
+  if (v.job.status === 'failed') return `<div class="alert" role="alert"><span class="note-label">${name} gagal</span>${esc(v.job.log.trim().split('\n').pop())} Rincian di Log proses.
+    ${v.job.kind === 'blend' ? '<div class="actions" style="margin-top:10px"><button type="button" class="btn" data-size="small" data-blend-retry>Ulangi</button></div>' : ''}</div>`;
   return '';
 }
 
@@ -732,11 +809,11 @@ function previewPanel(v) {
   return `<section class="panel"><div class="panel-head"><h2>Preview</h2><span class="small-muted">${esc(label)}</span></div>${body}</section>`;
 }
 
-function drawVideo(v) {
+// The body of a video tab inside its workspace.
+function videoBody(v) {
   const busy = v.job && v.job.status === 'running';
-  content.innerHTML = `<div class="content">
-    ${pageHead(v.name, `${v.duration ? `${seconds(v.duration)} · ` : v.readSeconds ? `≈${v.readSeconds} dtk dibaca · ` : ''}${v.words} kata · berikutnya: <b>${esc(v.next)}</b>`, {
-      crumbs: `<a href="#/channel">Channel</a> / <a href="${channelHref(v.channel)}">${esc(v.channelName)}</a> / ${esc(series(v))}`,
+  return `<div class="video-tab">
+    ${videoHead(v.name, `${esc(series(v))} · ${v.duration ? `${seconds(v.duration)} · ` : v.readSeconds ? `≈${v.readSeconds} dtk dibaca · ` : ''}${v.words} kata · berikutnya: <b>${esc(v.next)}</b>`, {
       side: `<div class="actions"><button type="button" class="btn" id="open-folder" title="${esc(v.path)}">Buka folder</button><button type="button" class="btn" id="copy-path" title="${esc(v.path)}">Salin path</button>
         <button type="button" class="btn" id="reload">Muat ulang</button>${v.canDelete ? '<button type="button" class="btn" data-variant="danger" id="delete-draft">Arsipkan</button>' : ''}</div>` })}
     ${v.duration && v.limits[1] && (v.duration > v.limits[1] || v.duration < v.limits[0]) ? note('Durasi', `${seconds(v.duration)}, di luar batas pipeline ${v.limits[0]}–${v.limits[1]} dtk.`) : ''}
@@ -752,16 +829,12 @@ function drawVideo(v) {
         ${!v.can.qa ? '' : panel('QA gerak', v.qa ? `<div class="stack"><p>${v.qa.current ? badge(v.qa.passed ? 'Lolos' : 'Gagal', v.qa.passed ? 'success' : 'error') : badge('Usang: preview berubah', 'warn')} <span class="small-muted">${when(v.qa.time)}</span></p>
             <details class="more" data-key="qa"><summary>Rincian</summary><pre>${esc(v.qa.report)}</pre></details></div>` : `<p class="muted">${v.previewFull ? 'Belum dijalankan.' : 'Butuh preview seluruh video.'}</p>`,
           { action: `<button type="button" class="btn" data-size="small" id="qa" ${busy || !v.previewFull ? 'disabled' : ''}>Jalankan QA</button>` })}
-        ${v.can.agent ? panel('Agen Blender (Claude CLI)', `<div class="stack"><p class="muted">Claude CLI membuat cast, dunia, dan adegan dari naskah yang sudah disetujui, lalu menyimpan <code>blender/scene.blend</code> yang bisa dikirim ke GPU teman. Memakai kuota langganan Claude dan bisa berjalan berjam-jam; progres tampil di Log proses.</p>
-          <div class="actions"><button type="button" class="btn" data-size="small" data-variant="primary" id="blend-agent" ${busy || v.gates['1'] !== 'approved' ? 'disabled' : ''}>Buat .blend dengan Claude CLI</button></div>
-          ${v.gates['1'] === 'approved' ? '' : '<p class="small-muted">Aktif setelah Gerbang Naskah disetujui.</p>'}</div>`) : ''}
         ${v.can.gpu ? gpuPanel(v) : ''}
       </aside>
     </div>
     ${modal('reject-dialog', 'Tolak', `<form class="stack" id="reject-form"><div><label class="field-label" for="reject-note">Alasan penolakan</label><textarea id="reject-note" rows="4" required maxlength="2000"></textarea></div>
       <div class="actions"><button type="submit" class="btn" data-variant="danger">Tolak</button><button type="button" class="btn" data-close>Batal</button></div></form>`)}
   </div>`;
-  bindVideo(v);
 }
 
 function bindVideo(v) {
@@ -786,10 +859,9 @@ function bindVideo(v) {
   });
   bindReject(v, base);
   if (v.can.gpu) bindGpu(v, base);
-  const agent = $('#blend-agent');
-  if (agent) agent.onclick = () => {
-    if (confirm('Claude CLI akan bekerja otomatis (bisa berjam-jam) memakai kuota langgananmu dan menjalankan perintah di folder rickstyle. Lanjut?')) act(() => post(`${base}/blend-agent`, {}), 'Agen Blender dimulai.');
-  };
+  content.querySelectorAll('[data-blend-retry]').forEach((b) => {
+    b.onclick = () => act(() => post(`${base}/blend-agent`, {}), 'Preview otomatis dimulai lagi.');
+  });
   content.querySelectorAll('[data-text]').forEach((button) => {
     button.onclick = () => {
       textTab = button.dataset.text;
@@ -892,10 +964,8 @@ function bindReject(v, base) {
   };
 }
 
-async function pageVideo(id, token) {
-  const v = await api(`/api/videos/${enc(id)}`);
-  if (token !== renderToken) return;
-  drawVideo(v);
+function pollVideo(v, token) {
+  const id = v.id;
   if (v.job && v.job.status === 'running') {
     pollTimer = setTimeout(async function poll() {
       try {
@@ -918,35 +988,48 @@ async function pageVideo(id, token) {
 }
 
 // ---------- router ----------
+let loadbarTimer = 0;
 async function route() {
   clearTimeout(pollTimer);
   const token = ++renderToken;
   const hash = location.hash || '#/';
   const parts = hash.slice(2).split('/').map(decodeURIComponent);
   const samePage = content.dataset.page === hash;
+  const prevPage = content.dataset.page;
   const scroll = window.scrollY;
   const openState = samePage ? [...content.querySelectorAll('details[data-key]')].map((d) => [d.dataset.key, d.open]) : [];
   redraw = null;
   closeMenu();
-  if (!samePage) content.innerHTML = '<p class="empty" role="status">Memuat…</p>';
+  if (!content.children.length) content.innerHTML = '<p class="empty" role="status">Memuat…</p>';
+  clearTimeout(loadbarTimer);
+  loadbarTimer = setTimeout(() => $('#loadbar').classList.add('on'), 150);
   try {
     state = await api('/api/state');
     if (token !== renderToken) return;
     renderNav();
-    const [page, key, sub] = parts;
-    if (page === 'video' && key) await pageVideo(key, token);
+    const [page, key, sub, extra] = parts;
+    if (page === 'video' && key) { location.replace(videoHref({ id: key })); return; }
     else if (page === 'pipeline' && key) await pagePipeline(key, token);
     else if (page === 'pipeline') { pagePipelines(); redraw = pagePipelines; }
-    else if (page === 'channel' && key) await pageChannel(key, sub, token);
+    else if (page === 'channel' && key) await pageChannel(key, sub, token, extra);
     else if (page === 'channel') { pageChannels(); redraw = pageChannels; }
     else if (page === 'konfigurasi') await pageConfig(token);
     else { pageDashboard(); redraw = pageDashboard; }
     if (token !== renderToken) return;
     content.dataset.page = hash;
+    clearTimeout(loadbarTimer);
+    $('#loadbar').classList.remove('on');
     openState.forEach(([key2, open]) => { const d = $(`details[data-key="${key2}"]`, content); if (d && key2.length > 2) d.open = open; });
-    window.scrollTo(0, samePage ? scroll : 0);
+    // Switching tabs in the same workspace keeps the tab bar where it was instead of jumping to the top.
+    const ws = (h) => (h || '').split('/').slice(0, 3).join('/');
+    const nav = $('.ws-tabs', content);
+    if (samePage) window.scrollTo(0, scroll);
+    else if (nav && hash.startsWith('#/channel/') && ws(prevPage) === ws(hash)) window.scrollTo(0, Math.min(scroll, nav.getBoundingClientRect().top + window.scrollY - 12));
+    else window.scrollTo(0, 0);
   } catch (e) {
     if (token !== renderToken) return;
+    clearTimeout(loadbarTimer);
+    $('#loadbar').classList.remove('on');
     delete content.dataset.page;
     content.innerHTML = `<div class="content">${panel('Gagal memuat', `<div class="stack">${note('Penyebab', esc(e.message), 'alert')}<div><button type="button" class="btn" id="retry">Coba lagi</button></div></div>`)}</div>`;
     $('#retry').onclick = () => route();

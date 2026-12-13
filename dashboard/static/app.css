@@ -307,10 +307,6 @@ details.more > pre { margin-top: 8px; }
 .detail-side .stat-grid > div:nth-child(n+3) { border-top: 1px solid var(--soft-border); }
 
 /* ---------- channel workspace, forms ---------- */
-.ws-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--border); }
-.ws-tabs a { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 8px 13px; border-bottom: 2px solid transparent; color: var(--muted); font-size: calc(12px * var(--font-scale)); font-weight: 700; letter-spacing: .04em; }
-.ws-tabs a:hover { background: var(--hover-bg); color: var(--fg); text-decoration: none; }
-.ws-tabs a[aria-current="page"] { border-bottom-color: var(--accent); background: var(--active-bg); color: var(--cyan); }
 .tab-count { color: var(--yellow); }
 .side-empty { padding: 6px 20px 6px 34px; color: var(--muted); font-size: calc(12px * var(--font-scale)); }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; align-items: start; }
@@ -412,3 +408,38 @@ pre.diff .del { color: var(--red); text-decoration: line-through; }
 .retry-form .empty { padding: 0; text-align: left; }
 .health .palette-group-title { padding: 12px 18px 0; margin: 0; }
 .health .line-list li small { word-break: break-all; }
+.page-head.video-head { margin-bottom: 16px; }
+.page-head.video-head h2 { margin: 0; font-size: calc(20px * var(--font-scale)); }
+
+/* workspace tabs: one fixed height whatever tabs are open; scrolls sideways instead of wrapping */
+.ws-tabs { position: relative; display: flex; flex-wrap: nowrap; gap: 2px; height: 42px; border-bottom: 1px solid var(--border); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.ws-tabs::-webkit-scrollbar { display: none; }
+.ws-tabs > a, .video-tabname { flex: none; display: inline-flex; align-items: center; height: 41px; }
+.ws-tabs a { display: inline-flex; align-items: center; gap: 6px; padding: 0 13px; color: var(--muted); font-size: calc(12px * var(--font-scale)); font-weight: 700; letter-spacing: .04em; white-space: nowrap; transition: color .15s ease, background-color .15s ease; }
+.ws-tabs a:hover { background: var(--hover-bg); color: var(--fg); text-decoration: none; }
+.ws-tabs a[aria-current="page"] { background: var(--active-bg); color: var(--cyan); }
+.video-tabname { border-radius: 4px 4px 0 0; transition: background-color .15s ease; }
+.video-tabname[data-current] { background: var(--active-bg); }
+.video-tabname a { height: 100%; padding-right: 4px; background: none !important; letter-spacing: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.video-tabname a span { overflow: hidden; text-overflow: ellipsis; }
+.tab-close { flex: none; width: 26px; height: 26px; margin-right: 6px; border: 0; border-radius: 4px; background: none; color: var(--muted); font: inherit; font-size: 16px; line-height: 1; cursor: pointer; transition: background-color .15s ease, color .15s ease; }
+.tab-close:hover, .tab-close:focus-visible { background: var(--hover-bg); color: var(--red); }
+.video-tabname .dot { flex: none; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--yellow); }
+/* the underline slides from the previous tab to the current one */
+.ws-ink { position: absolute; bottom: 0; left: 0; height: 2px; width: 0; background: var(--accent); pointer-events: none; transition: transform .22s cubic-bezier(.2,.7,.2,1), width .22s cubic-bezier(.2,.7,.2,1); }
+.tab-enter { animation: tab-in .2s cubic-bezier(.2,.7,.2,1); }
+.tab-leave { animation: tab-out .16s ease-in forwards; overflow: hidden; }
+@keyframes tab-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
+@keyframes tab-out { to { opacity: 0; max-width: 0; padding: 0; margin: 0; } }
+/* tab content settles in instead of flashing */
+.ws-body-enter { animation: body-in .18s ease-out; }
+@keyframes body-in { from { opacity: .55; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+/* thin bar at the top while a page loads, only if it takes a moment */
+#loadbar { position: fixed; top: 0; left: 0; right: 0; z-index: 50; height: 2px; background: linear-gradient(90deg, transparent, var(--accent), transparent); background-size: 40% 100%; background-repeat: no-repeat; opacity: 0; transition: opacity .15s ease; pointer-events: none; }
+#loadbar.on { opacity: 1; animation: loadbar 1s linear infinite; }
+@keyframes loadbar { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+.video-tab { margin-top: 18px; }
+@media (prefers-reduced-motion: reduce) {
+  .ws-ink, .ws-tabs a, .video-tabname, .tab-close { transition: none; }
+  .tab-enter, .tab-leave, .ws-body-enter, #loadbar.on { animation: none; }
+}
